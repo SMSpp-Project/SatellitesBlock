@@ -25,6 +25,9 @@
 
 #include "Solver.h"
 
+#include <algorithm>
+#include <vector>
+
 #include "SatelliteBlock.h"
 
 /*--------------------------------------------------------------------------*/
@@ -57,17 +60,22 @@ namespace SMSpp_di_unipi_it
  * lambdaz for zeta, lambda3 for thetaVar and lambda11[ m ][ t ] for every
  * xi[ m ][ t ] (any of them may be missing, i.e., zero).
  *
- * The subproblem is solved with the threshold fixed to its maximum value
- * \f$ \theta^{\max} \f$ (see SatelliteBlock::get_theta()). For every
- * candidate orbit c, the xi[][] are then fixed: xi[ m ][ t ] = 1 iff both
- * distances Delta_lat and Delta_long of orbit c from target m at time t are
- * within \f$ \theta^{\max} \f$, with cost sum_{ m , t } lambda11[ m ][ t ]
- * xi[ m ][ t ]. The orbit with the smallest cost is chosen if this cost is
- * negative, the satellite being inactive (all the Variable zero, cost 0)
- * otherwise; the value of the solution is the constant term of the
- * Objective plus min( lambdaz + cost + lambda3 \f$ \theta^{\max} \f$ , 0 ).
- * Since the threshold is fixed, the result is optimal only among the
- * solutions with \f$ \theta = \theta^{\max} \f$ for the active satellite.
+ * The subproblem is solved exactly. An inactive satellite has all the
+ * Variable zero and cost 0. An active one has an orbit c and a threshold
+ * \f$ \theta \in [ \theta^{\max} / 20 , \theta^{\max} ] \f$ (see
+ * SatelliteBlock::get_theta()); with d[ m ][ t ] = max( Delta_lat ,
+ * Delta_long ) of orbit c, xi[ m ][ t ] can be 1 iff d[ m ][ t ] <= \f$
+ * \theta \f$, and at least one of them has to be. Hence, for fixed c and
+ * \f$ \theta \f$ the best xi[][] are those with negative lambda11[ m ][ t ]
+ * among the allowed ones, or the allowed one with the smallest
+ * lambda11[ m ][ t ] if none is negative. Since the cost lambda3 \f$ \theta
+ * \f$ is linear and the set of the allowed xi[][] only changes at the
+ * values d[ m ][ t ], an optimal \f$ \theta \f$ is among \f$
+ * \theta^{\max} / 20 \f$, \f$ \theta^{\max} \f$ and the d[ m ][ t ] in
+ * between: for each orbit, these are scanned in increasing order, which
+ * takes O( n t log( n t ) ) time. The value of the solution is the
+ * constant term of the Objective plus min( lambdaz + the best cost of an
+ * active satellite , 0 ), and it is both a lower and an upper bound.
  * Since compute() always reads the whole Objective, the Modification
  * received by the Solver are simply discarded. */
 
@@ -96,7 +104,8 @@ class SatelliteSolver : public Solver {
  /// constructor: initializes the (empty) solution
 
  SatelliteSolver( void )
-  : Solver() , objective_opt( 0 ) , orbit_opt( -1 ) , lambda3( 0 ) ,
+  : Solver() , objective_opt( 0 ) , orbit_opt( -1 ) , theta_opt( 0 ) ,
+    lambda3( 0 ) ,
     lambdaz( 0 ) ,
     f_has_sol( false ) {}
 
@@ -168,48 +177,84 @@ class SatelliteSolver : public Solver {
   if( lf && read_multipliers( SATB , lf ) ) {
    const auto t = SATB->get_t();
    const auto n = SATB->get_n();
-   const auto theta = SATB->get_theta();
+   const auto thmax = SATB->get_theta();
+   const auto thmin = thmax / 20;
 
-   // enumeration of the candidate orbits: for orbit i, xi_new1[ j ][ tt ]
-   // is 1 iff target j is within the threshold at time stamp tt, and
-   // xi_sum1 is the corresponding cost; the best orbit is kept only if it
-   // improves on the cost 0 of "doing nothing"
-
-   boost::multi_array< double , 2 > xi_new1( boost::extents[ n ][ t ] );
-   xi_new.resize( boost::extents[ n ][ t ] );
-   std::fill_n( xi_new.data() , xi_new.num_elements() , 0.0 );
-
-   double objective_opt1 = 0.0;
+   // for each orbit, the pairs ( d , ( j , tt ) ) by increasing d, where d
+   // is the larger distance of target j at time stamp tt from the orbit;
+   // the candidate thresholds are scanned in increasing order, the allowed
+   // xi[][] growing with them
+   std::vector< std::pair< double , Index > > dist( n * t );
+   double best = Inf< double >();  // the best cost of an active satellite
    orbit_opt = -1;
+   theta_opt = 0;
 
    for( Index i = 0 ; i < SATB->get_numOrbit() ; ++i ) {
-    double xi_sum1 = 0.0;
     for( Index j = 0 ; j < n ; ++j )
      for( Index tt = 0 ; tt < t ; ++tt )
-      if( ( SATB->get_Delta_lat( i , j , tt ) <= theta ) &&
-          ( SATB->get_Delta_long( i , j , tt ) <= theta ) ) {
-       xi_sum1 += lambda11[ j ][ tt ];
-       xi_new1[ j ][ tt ] = 1.0;
-       }
-      else
-       xi_new1[ j ][ tt ] = 0.0;
+      dist[ j * t + tt ] = std::make_pair(
+		       std::max( SATB->get_Delta_lat( i , j , tt ) ,
+				 SATB->get_Delta_long( i , j , tt ) ) ,
+		       j * t + tt );
+    std::sort( dist.begin() , dist.end() );
 
-    if( xi_sum1 < objective_opt1 ) {
-     objective_opt1 = xi_sum1;
-     orbit_opt = i;
-     xi_new = xi_new1;
+    std::vector< double > cand( 1 , thmin );
+    for( const auto & dk : dist )
+     if( ( dk.first > thmin ) && ( dk.first < thmax ) )
+      cand.push_back( dk.first );
+    cand.push_back( thmax );
+
+    double negsum = 0;                 // the sum of the negative costs
+    double minc = Inf< double >();     // the smallest cost
+    Index k = 0;
+    for( auto th : cand ) {
+     for( ; ( k < dist.size() ) && ( dist[ k ].first <= th ) ; ++k ) {
+      const auto c = lambda11.data()[ dist[ k ].second ];
+      if( c < 0 )
+       negsum += c;
+      minc = std::min( minc , c );
+      }
+     if( ! k )  // no target can be observed
+      continue;
+     const auto cost = lambda3 * th + ( minc < 0 ? negsum : minc );
+     if( cost < best ) {
+      best = cost;
+      orbit_opt = i;
+      theta_opt = th;
+      }
      }
     }
 
-   // the value also includes the costs of zeta and of the threshold;
    // "doing nothing" (cost 0) is always possible
-
-   objective_opt =
-    std::min( lambdaz + objective_opt1 + lambda3 * theta , 0.0 );
-   if( ( orbit_opt == -1 ) || ( objective_opt >= 0.0 ) ) {
-    objective_opt = 0.0;
+   objective_opt = 0;
+   if( ( orbit_opt > -1 ) && ( lambdaz + best < 0 ) )
+    objective_opt = lambdaz + best;
+   else
     orbit_opt = -1;
+
+   // the xi[][] of the chosen orbit and threshold
+   xi_new.resize( boost::extents[ n ][ t ] );
+   std::fill_n( xi_new.data() , xi_new.num_elements() , 0.0 );
+   if( orbit_opt > -1 ) {
+    Index argmin = n * t;
+    bool anyneg = false;
+    for( Index j = 0 ; j < n ; ++j )
+     for( Index tt = 0 ; tt < t ; ++tt ) {
+      if( std::max( SATB->get_Delta_lat( orbit_opt , j , tt ) ,
+		    SATB->get_Delta_long( orbit_opt , j , tt ) ) > theta_opt )
+       continue;
+      const auto c = lambda11[ j ][ tt ];
+      if( c < 0 ) {
+       xi_new[ j ][ tt ] = 1;
+       anyneg = true;
+       }
+      if( ( argmin == n * t ) || ( c < lambda11.data()[ argmin ] ) )
+       argmin = j * t + tt;
+      }
+    if( ! anyneg )
+     xi_new.data()[ argmin ] = 1;
     }
+
    objective_opt += lf->get_constant_term();
 
    f_has_sol = true;
@@ -232,14 +277,8 @@ class SatelliteSolver : public Solver {
 
  /// returns the value found by the last call to compute()
  /** Returns the value found by the last call to compute() [see the class
-  * comments], which is used as both lower and upper bound; before any
-  * successful compute() this is -Inf. Note that, the threshold being fixed
-  * to \f$ \theta^{\max} \f$, the value is the optimum of the SatelliteBlock
-  * restricted to the solutions with that threshold, hence an upper bound
-  * on its optimum but not, in general, a lower bound: a Lagrangian dual of
-  * ConstellationBlock computed with this Solver on the SatelliteBlock is
-  * therefore not, in general, a lower bound on the optimum of the
-  * ConstellationBlock. */
+  * comments], the optimum of the SatelliteBlock, which is used as both
+  * lower and upper bound; before any successful compute() this is -Inf. */
 
  OFValue get_lb( void ) override {
   return( f_has_sol ? objective_opt : -Inf< OFValue >() );
@@ -267,8 +306,8 @@ class SatelliteSolver : public Solver {
  /// writes the solution found by compute() in the SatelliteBlock
  /** Writes the solution found by the last call to compute() in the
   * Variable of the SatelliteBlock: if an orbit has been chosen, zeta is 1,
-  * the activation of that orbit is 1 (all the others 0), the threshold is
-  * \f$ \theta^{\max} \f$ and the xi[][] are those of the orbit; otherwise,
+  * the activation of that orbit is 1 (all the others 0), the threshold and
+  * the xi[][] are those found by compute(); otherwise,
   * all the Variable are 0. Nothing is done if there is no solution, or if
   * solc is a SimpleConfiguration< int > with value 2. */
 
@@ -284,7 +323,7 @@ class SatelliteSolver : public Solver {
   const bool active = orbit_opt > -1;
 
   SATB->set_zeta1( active ? 1 : 0 );
-  SATB->set_thetaVar1( active ? SATB->get_theta() : 0 );
+  SATB->set_thetaVar1( active ? theta_opt : 0 );
 
   for( Index i = 0 ; i < SATB->get_numOrbit() ; ++i )
    SATB->set_activation1( i , 0 );
@@ -363,8 +402,9 @@ class SatelliteSolver : public Solver {
 
  double objective_opt; ///< the value found by compute()
  int orbit_opt;        ///< the chosen orbit, -1 if the satellite is inactive
+ double theta_opt;     ///< the chosen threshold
 
- boost::multi_array< double , 2 > xi_new;   ///< the xi[][] of orbit_opt
+ boost::multi_array< double , 2 > xi_new;   ///< the xi[][] of the solution
  boost::multi_array< double , 2 > lambda11; ///< the costs of the xi[][]
  double lambda3;                           ///< the cost of thetaVar
  double lambdaz;                           ///< the cost of zeta

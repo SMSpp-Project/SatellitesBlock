@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `SatelliteSolver` solved the subproblem of a `SatelliteBlock` with the
+  threshold fixed to its largest value, hence its value was not a lower
+  bound and a Lagrangian dual computed with it was not a bound on the
+  optimum of the `ConstellationBlock`: the threshold is now optimized as
+  well, by scanning the distances of the targets from each orbit, and the
+  value is the optimum of the subproblem
+
 ### Changed
 
 - the makefiles give the shared library of the module by default, a DLL on
