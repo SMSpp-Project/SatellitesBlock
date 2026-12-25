@@ -7,20 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- `process_outstanding_Modification()` of `SatelliteSolver` and
-  `DiscreteSatelliteSolver` takes the active lock on the queue of the
-  `Modification` by a scoped lock, which is given back however the scope is
-  left, also by an exception
-
-- `SatelliteSolver` solved the subproblem of a `SatelliteBlock` with the
-  threshold fixed to its largest value, hence its value was not a lower
-  bound and a Lagrangian dual computed with it was not a bound on the
-  optimum of the `ConstellationBlock`: the threshold is now optimized as
-  well, by scanning the distances of the targets from each orbit, and the
-  value is the optimum of the subproblem
-
 ### Changed
 
 - the active lock on the queue of the `Modification` is taken by the
@@ -37,6 +23,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next to them only where there are any, and the installed run-time path is
   the one of `smspp_install_rpath()`, with no test on the system or on the
   compiler [see `SMSppModule.cmake` of SMS++]; CMake 3.24 or later is needed
+
+### Fixed
+
+- `process_outstanding_Modification()` of `SatelliteSolver` and
+  `DiscreteSatelliteSolver` takes the active lock on the queue of the
+  `Modification` by a scoped lock, which is given back however the scope is
+  left, also by an exception
+
+- `SatelliteSolver` solved the subproblem of a `SatelliteBlock` with the
+  threshold fixed to its largest value, hence its value was not a lower
+  bound and a Lagrangian dual computed with it was not a bound on the
+  optimum of the `ConstellationBlock`: the threshold is now optimized as
+  well, by scanning the distances of the targets from each orbit, and the
+  value is the optimum of the subproblem
 
 ## [0.3.0] - 2026-11-16
 
