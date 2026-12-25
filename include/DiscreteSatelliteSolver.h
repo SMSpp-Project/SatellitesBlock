@@ -264,12 +264,7 @@ class DiscreteSatelliteSolver : public Solver {
 
  void process_outstanding_Modification( void ) {
   // the lock is given back however the scope is left
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;
-  struct ModUnlock {
-   std::atomic_flag & f;
-   ~ModUnlock() { f.clear( std::memory_order_release ); }
-   } mod_unlock{ f_mod_lock };
+  FlagLock lck( f_mod_lock );
 
   v_mod.clear(); // all Modification tackled, clear the list
   }
