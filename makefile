@@ -13,11 +13,11 @@
 #           $(SW)        = compiler options                                  #
 #           $(SMS++INC)  = the -I$( core SMS++ directory )                   #
 #           $(SMS++OBJ)  = the libSMS++ library itself                       #
-#           $(SBkSDR)  = the directory where the source is                   #
+#           $(SBkSDR)    = the directory where the source is                 #
 #                                                                            #
-#   Output: $(SBkOBJ)  = the final object(s) / library                       #
-#           $(SBkH)    = the .h files to include                             #
-#           $(SBkINC)  = the -I$( source directory )                         #
+#   Output: $(SBkOBJ)    = the final object(s) / library                     #
+#           $(SBkH)      = the .h files to include                           #
+#           $(SBkINC)    = the -I$( source directory )                       #
 #                                                                            #
 #                             Antonio Frangioni                              #
 #                         Dipartimento di Informatica                        #
