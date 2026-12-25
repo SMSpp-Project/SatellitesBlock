@@ -263,13 +263,15 @@ class DiscreteSatelliteSolver : public Solver {
   * Modification need not be processed: they are just discarded. */
 
  void process_outstanding_Modification( void ) {
-  // try to acquire lock, spin on failure
+  // the lock is given back however the scope is left
   while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
    ;
+  struct ModUnlock {
+   std::atomic_flag & f;
+   ~ModUnlock() { f.clear( std::memory_order_release ); }
+   } mod_unlock{ f_mod_lock };
 
   v_mod.clear(); // all Modification tackled, clear the list
-
-  f_mod_lock.clear( std::memory_order_release ); // release lock
   }
 
 /** @} ---------------------------------------------------------------------*/

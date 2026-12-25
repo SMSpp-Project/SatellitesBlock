@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `process_outstanding_Modification()` of `SatelliteSolver` and
+  `DiscreteSatelliteSolver` takes the active lock on the queue of the
+  `Modification` by a scoped lock, which is given back however the scope is
+  left, also by an exception
+
 - `SatelliteSolver` solved the subproblem of a `SatelliteBlock` with the
   threshold fixed to its largest value, hence its value was not a lower
   bound and a Lagrangian dual computed with it was not a bound on the
